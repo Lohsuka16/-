@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Для Дианы</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; overflow:hidden; background:#000; font-family:'Courier New', monospace; }
+
+  #start {
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:24px;
+    background: radial-gradient(circle at 50% 50%, #12040a 0%, #000 80%);
+    z-index:20; cursor:pointer; transition:opacity 1s ease;
+  }
+  #start h1 {
+    color:#ff5c7a; font-size:clamp(1.6rem, 6vw, 2.6rem);
+    letter-spacing:6px; text-shadow:0 0 20px #ff4d6d, 0 0 50px #ff4d6d;
+  }
+  #start p { color:#ffb3c1; font-size:1rem; letter-spacing:2px; opacity:.8; }
+  #start .btn {
+    margin-top:10px; padding:14px 36px; border:1px solid #ff5c7a;
+    border-radius:40px; color:#ff5c7a; font-size:1.1rem;
+    letter-spacing:4px; background:rgba(255,77,109,.08);
+    box-shadow:0 0 24px rgba(255,77,109,.4); animation:pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%,100% { box-shadow:0 0 24px rgba(255,77,109,.4); }
+    50%     { box-shadow:0 0 44px rgba(255,77,109,.85); }
+  }
+
+  #universe {
+    position:fixed; inset:0; opacity:0; transition:opacity 2s ease;
+    pointer-events:none;
+  }
+  #universe.show { opacity:1; }
+
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+</style>
+</head>
+<body>
+
+<div id="start">
+  <h1>Для Дианы</h1>
+  <p>нажми, чтобы открыть</p>
+  <div class="btn">✦ ОТКРЫТЬ ✦</div>
+</div>
+
+<div id="universe">
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+const start = document.getElementById('start');
+const universe = document.getElementById('universe');
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W, H, DPR, running = false;
+
+// ---------- параметры чёрной дыры ----------
+const DISK = {
+  inner: 0.55,
+  outer: 1.35,
+  tilt: 0.36,
+  rings: 14,
+  perRing: 90,
+};
+
+const GLYPHS = ['·','•','*','+','×','◦','∙','°','o','O','0','@','#','%','&','§','¤','❖','✦','✧'];
+
+let particles = [];
+let stars = [];
+
+// ---------- прогресс формирования (0..1) ----------
+let formProgress = 0;
+const FORM_DURATION = 4200;   // мс — за сколько «собирается» дыра
+let formStart = 0;
+
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  initParticles();
+  initStars();
+}
+addEventListener('resize', resize);
+
+function initStars() {
+  stars = [];
+  const n = Math.min(260, Math.floor(W*H/5000));
+  for (let i=0;i<n;i++) {
+    stars.push({
+      x: Math.random()*W, y: Math.random()*H,
+      r: Math.random()*1.3 + .2,
+      a: Math.random()*Math.PI*2,
+      s: Math.random()*.02 + .004
+    });
+  }
+}
+
+function initParticles() {
+  particles = [];
+  const R = Math.min(W, H) * 0.34;
+  for (let ring=0; ring<DISK.rings; ring++) {
+    const rNorm = ring / (DISK.rings - 1);
+    const radius = (DISK.inner + (DISK.outer - DISK.inner) * rNorm) * R;
+    for (let i=0; i<DISK.perRing; i++) {
+      // у каждой частицы свой «порог появления» — от 0 до 1
+      const appearAt = Math.random();
+      particles.push({
+        radius,
+        angle: Math.random() * Math.PI * 2,
+        speed: (0.6 + 1.8 / (0.4 + rNorm)) * 0.018,   // ускорено
+        size: 7 + (1 - rNorm) * 9,
+        glyph: GLYPHS[Math.floor(Math.random()*GLYPHS.length)],
+        yJitter: (Math.random() - .5) * radius * 0.10,
+        appearAt,
+        born: 0
+      });
+    }
+  }
+}
+
+function drawStars() {
+  for (const s of stars) {
+    s.a += s.s;
+    const alpha = .25 + Math.abs(Math.sin(s.a)) * .75;
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+function drawBlackHole(time) {
+  const cx = W/2, cy = H/2;
+  const R = Math.min(W, H) * 0.34;
+
+  // прогресс формирования дыры
+  const p = Math.min(1, formProgress);
+
+  // --- свечение вокруг горизонта (растёт с прогрессом) ---
+  const glow = ctx.createRadialGradient(cx, cy, R*0.15, cx, cy, R*1.7);
+  glow.addColorStop(0, `rgba(255,120,160,${0.55*p})`);
+  glow.addColorStop(0.25, `rgba(255,60,110,${0.28*p})`);
+  glow.addColorStop(0.55, `rgba(120,20,60,${0.12*p})`);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R*1.7, 0, Math.PI*2);
+  ctx.fill();
+
+  // --- горизонт событий (проявляется) ---
+  if (p > 0.15) {
+    const holeP = Math.min(1, (p - 0.15) / 0.5);
+    const hole = ctx.createRadialGradient(cx, cy, R*0.05, cx, cy, R*0.62);
+    hole.addColorStop(0, `rgba(0,0,0,${holeP})`);
+    hole.addColorStop(0.85, `rgba(0,0,0,${holeP})`);
+    hole.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hole;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R*0.62, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // --- аккреционный диск из символов ---
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // сортируем по глубине (каждый кадр — как было)
+  const order = particles.slice().sort((a,b)=>{
+    const ya = Math.sin(a.angle) * a.radius * DISK.tilt;
+    const yb = Math.sin(b.angle) * b.radius * DISK.tilt;
+    return ya - yb;
+  });
+
+  for (const part of order) {
+    // постепенное появление частицы
+    const partProgress = Math.min(1, Math.max(0, (p - part.appearAt * 0.85) / 0.15));
+    if (partProgress <= 0) continue;
+
+    part.angle += part.speed;
+    const x = cx + Math.cos(part.angle) * part.radius;
+    const y = cy + Math.sin(part.angle) * part.radius * DISK.tilt + part.yJitter;
+
+    const depth = (Math.sin(part.angle) + 1) / 2;
+    const front = depth > 0.5;
+    const rNorm = (part.radius / R - DISK.inner) / (DISK.outer - DISK.inner);
+
+    let alpha, color;
+    if (front) {
+      alpha = (0.55 + depth * 0.45) * partProgress;
+      color = `rgba(255,${Math.floor(150 + rNorm*80)},${Math.floor(190 + rNorm*50)},${alpha})`;
+    } else {
+      alpha = (0.15 + depth * 0.35) * partProgress;
+      color = `rgba(${Math.floor(170 + rNorm*40)},${Math.floor(40 + rNorm*30)},${Math.floor(90 + rNorm*40)},${alpha})`;
+    }
+
+    const s = part.size * (0.65 + depth * 0.5);
+
+    ctx.font = `${s}px 'Courier New', monospace`;
+    ctx.fillStyle = color;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(part.angle * 1.6);
+    ctx.fillText(part.glyph, 0, 0);
+    ctx.restore();
+  }
+
+  // --- яркое кольцо у горизонта ---
+  if (p > 0.4) {
+    const ringP = Math.min(1, (p - 0.4) / 0.4);
+    ctx.strokeStyle = `rgba(255,200,220,${0.55 * ringP})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R*0.63, R*0.63*DISK.tilt, 0, 0, Math.PI*2);
+    ctx.stroke();
+  }
+
+  // --- вертикальный джет (проявляется в конце) ---
+  if (p > 0.65) {
+    const jetP = Math.min(1, (p - 0.65) / 0.35);
+    const jetAlpha = (0.25 + Math.sin(time*0.002)*0.08) * jetP;
+    ctx.font = `${Math.max(8, R*0.045)}px 'Courier New', monospace`;
+    for (let i=0; i<26; i++) {
+      const t = (i / 26) - 0.5;
+      const jy = cy + t * R * 2.2;
+      const jitter = Math.sin(time*0.004 + i*1.7) * R*0.06;
+      ctx.fillStyle = `rgba(255,150,200,${jetAlpha * (1 - Math.abs(t))})`;
+      ctx.fillText(i%2 ? '·' : ':', cx + jitter, jy);
+    }
+  }
+}
+
+function draw(now) {
+  if (!running) return;
+  requestAnimationFrame(draw);
+
+  // прогресс формирования
+  if (formStart === 0) formStart = now;
+  formProgress = Math.min(1, (now - formStart) / FORM_DURATION);
+
+  // шлейф
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(0,0,W,H);
+
+  drawStars();
+  drawBlackHole(now);
+}
+
+// ---------- надписи, летающие по орбите ----------
+const PHRASES = [
+  'Для Дианы',
+  'Я люблю тебя',
+  'Ты у меня самая лучшая',
+  'Ты — моя вселенная',
+  'С тобой каждый день — счастье',
+  'Спасибо, что ты есть'
+];
+
+let phraseEls = [];
+
+function spawnPhrases() {
+  const cx = W/2, cy = H/2;
+  const baseR = Math.min(W, H) * 0.46;
+  PHRASES.forEach((text, i) => {
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.cssText = `
+      position:fixed; left:0; top:0; pointer-events:none;
+      color:#ffd0da; font-family:'Georgia',serif;
+      font-size:${text === 'Для Дианы' ? 'clamp(1.6rem,5vw,2.6rem)' : 'clamp(.9rem,2.6vw,1.3rem)'};
+      letter-spacing:${text === 'Для Дианы' ? '6px' : '2px'};
+      text-shadow:0 0 12px #ff4d6d, 0 0 30px #ff4d6d;
+      opacity:0; transition:opacity 1.5s ease;
+      white-space:nowrap; z-index:10;
+    `;
+    document.body.appendChild(el);
+    phraseEls.push({
+      el,
+      text,
+      angle: (i / PHRASES.length) * Math.PI * 2,
+      radius: baseR * (text === 'Для Дианы' ? 0.78 : 1.0),
+      speed: text === 'Для Дианы' ? 0.35 : 0.55,   // ускорено
+      tilt: 0.42,
+      // постепенное появление: каждая фраза «включается» в свой момент
+      appearDelay: 800 + i * 420,
+      appeared: false
+    });
+  });
+}
+
+function updatePhrases(now) {
+  const cx = W/2, cy = H/2;
+  for (const p of phraseEls) {
+    // постепенное появление
+    if (!p.appeared && now >= p.appearDelay) {
+      p.appeared = true;
+      p.el.style.opacity = 1;
+    }
+    if (!p.appeared) continue;
+
+    p.angle += p.speed * 0.016;
+    const x = cx + Math.cos(p.angle) * p.radius;
+    const y = cy + Math.sin(p.angle) * p.radius * p.tilt;
+    const depth = (Math.sin(p.angle) + 1) / 2;
+    const scale = 0.75 + depth * 0.45;
+    const alpha = 0.35 + depth * 0.65;
+    p.el.style.transform =
+      `translate(-50%,-50%) translate(${x}px,${y}px) scale(${scale})`;
+    p.el.style.opacity = alpha;
+    p.el.style.zIndex = Math.floor(depth * 100);
+  }
+}
+
+function loopPhrases(now) {
+  if (!running) return;
+  updatePhrases(now);
+  requestAnimationFrame(loopPhrases);
+}
+
+// ---------- запуск ----------
+function play() {
+  start.style.opacity = '0';
+  setTimeout(() => start.style.display = 'none', 1000);
+  universe.classList.add('show');
+  running = true;
+  formStart = 0;
+  formProgress = 0;
+  initParticles();
+  initStars();
+  spawnPhrases();
+  requestAnimationFrame(draw);
+  requestAnimationFrame(loopPhrases);
+}
+
+start.addEventListener('click', play);
+resize();
+</script>
+</body>
+</html>
